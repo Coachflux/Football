@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Team Outcome Predictor</title>
+<style>
+body{
+  font-family:"Poppins",sans-serif;
+  background:#0d1829;
+  color:#fff;
+  padding:20px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+}
+.container{
+  background:#162a45;
+  padding:25px;
+  border-radius:20px;
+  width:95%;
+  max-width:900px;
+  box-shadow:0 0 20px #00f7ff55;
+}
+h2{text-align:center;color:#00f7ff;margin-bottom:10px;}
+label{display:block;margin-top:10px;}
+input,select{
+  padding:8px;border:none;border-radius:8px;background:#0b1728;
+  color:#fff;margin-top:5px;width:100%;
+}
+button{
+  margin-top:15px;padding:10px 15px;border:none;border-radius:10px;
+  background:linear-gradient(145deg,#00c3ff,#0072ff);
+  color:#fff;cursor:pointer;width:100%;
+}
+button:hover{background:linear-gradient(145deg,#0072ff,#00c3ff);}
+table{width:100%;margin-top:10px;border-collapse:collapse;}
+th,td{border:1px solid #00f7ff33;text-align:center;padding:6px;}
+th{background:#00f7ff22;}
+.result{margin-top:20px;background:#0b1728;padding:15px;border-radius:10px;}
+.highlight{color:#00ff91;font-weight:bold;}
+canvas{margin-top:15px;background:#0b1728;border-radius:10px;}
+.flex{display:flex;gap:10px;flex-wrap:wrap;margin-top:15px;}
+.flex>div{flex:1 1 45%;}
+</style>
+</head>
+<body>
+<div class="container">
+  <h2>Team Score Predictor</h2>
+
+  <label>Team Name:</label>
+  <input id="teamName" placeholder="Enter team name">
+
+  <table>
+    <tr><th>Week</th><th>Goals Scored</th><th>Goals Conceded</th></tr>
+    <tbody id="scoreInputs"></tbody>
+  </table>
+
+  <button onclick="saveTeam()">Save Team</button>
+
+  <hr style="margin:25px 0;border-color:#00f7ff33;">
+
+  <h3>Select Teams for Prediction</h3>
+  <div class="flex">
+    <div>
+      <label>Home Team</label>
+      <select id="homeSelect"></select>
+    </div>
+    <div>
+      <label>Away Team</label>
+      <select id="awaySelect"></select>
+    </div>
+  </div>
+
+  <button onclick="generatePrediction()">Generate Prediction</button>
+  <canvas id="trendChart" width="850" height="250"></canvas>
+
+  <div id="result" class="result"></div>
+</div>
+
+<script>
+function factorial(n){return n<=1?1:n*factorial(n-1);}
+function poisson(lambda,k){return Math.exp(-lambda)*Math.pow(lambda,k)/factorial(k);}
+
+// Build week inputs
+const tbody=document.getElementById("scoreInputs");
+for(let i=1;i<=9;i++){
+  tbody.innerHTML+=`
+  <tr>
+    <td>${i}</td>
+    <td><input type="number" id="scored${i}" min="0" value="0"></td>
+    <td><input type="number" id="conceded${i}" min="0" value="0"></td>
+  </tr>`;
+}
+
+// Load and refresh team dropdowns
+function refreshTeamList(){
+  const teams=JSON.parse(localStorage.getItem("teams")||"{}");
+  const home=document.getElementById("homeSelect");
+  const away=document.getElementById("awaySelect");
+  home.innerHTML='<option value="">-- Select --</option>';
+  away.innerHTML='<option value="">-- Select --</option>';
+  for(const t in teams){
+    home.innerHTML+=`<option value="${t}">${t}</option>`;
+    away.innerHTML+=`<option value="${t}">${t}</option>`;
+  }
+}
+refreshTeamList();
+
+// Save new team data
+function saveTeam(){
+  const name=document.getElementById("teamName").value.trim();
+  if(!name){alert("Enter team name");return;}
+  let scored=[],conceded=[];
+  for(let i=1;i<=9;i++){
+    scored.push(parseFloat(document.getElementById("scored"+i).value)||0);
+    conceded.push(parseFloat(document.getElementById("conceded"+i).value)||0);
+  }
+  const teams=JSON.parse(localStorage.getItem("teams")||"{}");
+  teams[name]={scored,conceded};
+  localStorage.setItem("teams",JSON.stringify(teams));
+  alert("Team data saved!");
+  refreshTeamList();
+  document.getElementById("teamName").value="";
+}
+
+// Calculate averages
+function avg(arr){return arr.reduce((a,b)=>a+b,0)/arr.length;}
+
+function generatePrediction(){
+  const teams=JSON.parse(localStorage.getItem("teams")||"{}");
+  const homeName=document.getElementById("homeSelect").value;
+  const awayName=document.getElementById("awaySelect").value;
+  if(!homeName||!awayName){alert("Select both teams");return;}
+  const home=teams[homeName];
+  const away=teams[awayName];
+
+  // Averages
+  const homeAvgScored=avg(home.scored);
+  const homeAvgConceded=avg(home.conceded);
+  const awayAvgScored=avg(away.scored);
+  const awayAvgConceded=avg(away.conceded);
+
+  const lambdaHome=(homeAvgScored+awayAvgConceded)/2;
+  const lambdaAway=(awayAvgScored+homeAvgConceded)/2;
+
+  // Chart
+  drawChart(homeName,home.scored,awayName,away.scored);
+
+  // Probabilities
+  let scoreProb=[],over15=0,over25=0,over35=0,under15=0,under25=0,gg=0,homeWin=0,awayWin=0;
+  for(let h=0;h<=5;h++){
+    for(let a=0;a<=5;a++){
+      const p=poisson(lambdaHome,h)*poisson(lambdaAway,a);
+      scoreProb.push({score:`${h}-${a}`,p});
+      const sum=h+a;
+      if(sum>1.5)over15+=p;
+      if(sum>2.5)over25+=p;
+      if(sum>3.5)over35+=p;
+      if(sum<=1.5)under15+=p;
+      if(sum<=2.5)under25+=p;
+      if(h>0&&a>0)gg+=p;
+      if(h>a)homeWin+=p;
+      if(a>h)awayWin+=p;
+    }
+  }
+  scoreProb.sort((a,b)=>b.p-a.p);
+  const top=scoreProb.slice(0,5);
+
+  const html=`
+  <h3>${homeName} vs ${awayName}</h3>
+  <p>Avg Home Goals: <span class="highlight">${lambdaHome.toFixed(2)}</span> | 
+  Avg Away Goals: <span class="highlight">${lambdaAway.toFixed(2)}</span></p>
+  <h4>Top 5 Likely Scores</h4>
+  ${top.map(t=>`<p>${t.score} — <span class="highlight">${(t.p*100).toFixed(2)}%</span></p>`).join("")}
+  <h4>Probabilities</h4>
+  <p>Goal/Goal: <span class="highlight">${(gg*100).toFixed(2)}%</span></p>
+  <p>Over 1.5: <span class="highlight">${(over15*100).toFixed(2)}%</span></p>
+  <p>Over 2.5: <span class="highlight">${(over25*100).toFixed(2)}%</span></p>
+  <p>Over 3.5: <span class="highlight">${(over35*100).toFixed(2)}%</span></p>
+  <p>Under 1.5: <span class="highlight">${(under15*100).toFixed(2)}%</span></p>
+  <p>Under 2.5: <span class="highlight">${(under25*100).toFixed(2)}%</span></p>
+  <p>Home Win: <span class="highlight">${(homeWin*100).toFixed(2)}%</span></p>
+  <p>Away Win: <span class="highlight">${(awayWin*100).toFixed(2)}%</span></p>
+  `;
+  document.getElementById("result").innerHTML=html;
+}
+
+// Draw trend line
+function drawChart(team1,data1,team2,data2){
+  const canvas=document.getElementById("trendChart");
+  const ctx=canvas.getContext("2d");
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  const max=Math.max(...data1,...data2,1);
+  const stepX=canvas.width/(data1.length+1);
+  const scaleY=(canvas.height-40)/max;
+  
+  // grid
+  ctx.strokeStyle="#00f7ff22";
+  for(let i=0;i<=max;i++){
+    ctx.beginPath();
+    ctx.moveTo(0,canvas.height-20-i*scaleY);
+    ctx.lineTo(canvas.width,canvas.height-20-i*scaleY);
+    ctx.stroke();
+  }
+
+  function plotLine(data,color){
+    ctx.beginPath();
+    data.forEach((g,i)=>{
+      const x=(i+1)*stepX;
+      const y=canvas.height-20-g*scaleY;
+      if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+    });
+    ctx.strokeStyle=color;
+    ctx.lineWidth=2;
+    ctx.stroke();
+  }
+  plotLine(data1,"#00f7ff");
+  plotLine(data2,"#ff4081");
+
+  ctx.fillStyle="#00f7ff";
+  ctx.fillText(team1,20,20);
+  ctx.fillStyle="#ff4081";
+  ctx.fillText(team2,120,20);
+}
+</script>
+</body>
+</html>
